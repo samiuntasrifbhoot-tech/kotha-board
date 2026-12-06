@@ -1,0 +1,69 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'com.kothaboard.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.kothaboard.app"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+    }
+
+    // Permanent release signing, same pattern as the Quran Vocab app:
+    // the keystore is decoded from a GitHub Secret in CI (never committed),
+    // and every release APK is signed with the same key so updates install
+    // over the old version and on-device data survives.
+    def localProperties = new Properties()
+    def localPropertiesFile = rootProject.file('local.properties')
+    if (localPropertiesFile.exists()) {
+        localPropertiesFile.withInputStream { stream -> localProperties.load(stream) }
+    }
+    def releaseStoreFilePath = localProperties.getProperty('RELEASE_STORE_FILE') ?: System.getenv('ANDROID_KEYSTORE_PATH') ?: 'release.keystore'
+    def releaseStoreFile = file(releaseStoreFilePath)
+    def releaseStorePassword = localProperties.getProperty('RELEASE_STORE_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
+    def releaseKeyAlias = localProperties.getProperty('RELEASE_KEY_ALIAS') ?: System.getenv('ANDROID_KEY_ALIAS') ?: 'kothaboard'
+    def releaseKeyPassword = localProperties.getProperty('RELEASE_KEY_PASSWORD') ?: System.getenv('ANDROID_KEY_PASSWORD') ?: releaseStorePassword
+    def hasReleaseSigning = releaseStoreFile.exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+}

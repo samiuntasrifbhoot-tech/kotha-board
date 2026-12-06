@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KothaBoard</string>
+    <string name="settings_title">Settings</string>
+    <string name="key_help">এই অ্যাপ চালাতে একটা ফ্রি Google Gemini API key লাগে। টাকা লাগে না, card লাগে না।\n\nKey পাওয়ার নিয়ম:\n১. ফোনের browser-এ যান: aistudio.google.com\n২. নিজের Google account দিয়ে login করুন\n৩. "Get API key" → "Create API key" চাপ দিন\n৪. Key-টা copy করে নিচের ঘরে বসান\n\nএকই key Quran Vocab অ্যাপের AI Tutor-এও চলবে।</string>
+</resources>

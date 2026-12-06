@@ -51,6 +51,38 @@
             android:textColorHint="@color/text_muted"
             android:textSize="17sp" />
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="26dp"
+            android:background="@drawable/card_bg"
+            android:padding="14dp"
+            android:text="@string/groq_key_help"
+            android:textColor="@color/white"
+            android:textSize="18sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="আপনার Groq API Key (ব্যাকআপ)"
+            android:textColor="@color/white"
+            android:textSize="19sp"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/groqKeyEdit"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_bg"
+            android:hint="এখানে Groq key-টা বসান (paste করুন)"
+            android:inputType="text"
+            android:padding="14dp"
+            android:textColor="@color/white"
+            android:textColorHint="@color/text_muted"
+            android:textSize="17sp" />
+
         <Button
             android:id="@+id/saveKeyButton"
             android:layout_width="match_parent"
@@ -76,7 +108,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="🔒 আপনার key শুধু এই ফোনেই থাকে। অ্যাপটা কোনো তথ্য কোথাও পাঠায় না — আপনার কথা শুধু Google Gemini-তে যায় লেখা বানানোর জন্য।"
+            android:text="🔒 আপনার key শুধু এই ফোনেই থাকে। অ্যাপটা কোনো তথ্য কোথাও পাঠায় না — আপনার কথা শুধু Google Gemini-তে (ব্যাকআপ লাগলে Groq-তে) যায় লেখা বানানোর জন্য।"
             android:textColor="@color/text_muted"
             android:textSize="16sp" />
     </LinearLayout>

@@ -11,6 +11,17 @@ assets, names or dictionaries from any other app.
 - **v0.1.0 (Phase 1) — SHIPPED in this repo:** AI voice dictation app
   (big mic button → Gemini cleans the speech → copy / share / edit +
   local history), BYOK Gemini key in Settings, Bengali error messages.
+- **v0.2.0 (Phase 1) — this release:** auto-switch fallback chain so a
+  daily quota never stops dictation: Gemini models rotate on 429/quota
+  (gemini-2.5-flash-lite → gemini-2.5-flash → gemini-2.0-flash, same
+  key), then the Groq backup provider takes over (Whisper
+  whisper-large-v3-turbo transcription, language bn + a Groq chat model
+  — openai/gpt-oss-20b, fallback openai/gpt-oss-120b — applying the same
+  cleanup rules). Settings gains a second, optional free Groq key field
+  (console.groq.com, on-device only). The result screen shows which
+  engine produced the text ("Gemini" / "Groq backup"). Non-quota errors
+  (bad key, network) do NOT rotate — they show their Bengali message at
+  once.
 
 ## Ridmik feature-parity checklist (from the project plan, §৯)
 
@@ -42,6 +53,9 @@ assets, names or dictionaries from any other app.
       to the final version, punctuation added automatically (Phase 1)
 - [x] User's own free Gemini API key (BYOK) — no weekly dictation limit
       like Typeless, no subscription (Phase 1)
+- [x] Auto-switch fallback chain — Gemini model rotation on quota, then
+      Groq backup provider (Whisper + chat-model cleanup), engine shown
+      on the result screen (Phase 1, v0.2)
 - [x] Local dictation history on-device (Phase 1)
 - [ ] Voice commands: "নতুন লাইন", "মুছে দাও" (Phase 3)
 - [x] No premium lock, no ads, no tracking (all phases)

@@ -28,15 +28,19 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * KothaBoard v0.1 (Phase 1) — AI Bangla voice dictation.
- * One big mic button: record -> Gemini cleans the speech -> copy / share /
- * edit, with a local history of past dictations. The keyboard itself
- * arrives in Phase 2 (see FEATURES.md).
+ * KothaBoard v0.2 (Phase 1) — AI Bangla voice dictation.
+ * One big mic button: record -> AI cleans the speech -> copy / share /
+ * edit, with a local history of past dictations. v0.2 adds an
+ * auto-switch fallback chain: Gemini models rotate on quota errors
+ * (flash-lite -> flash -> 2.0-flash), then the Groq backup provider
+ * takes over, so a daily limit on one model never stops dictation.
+ * The keyboard itself arrives in Phase 2 (see FEATURES.md).
  */
 class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
     private lateinit var micButton: Button
+    private lateinit var engineText: TextView
     private lateinit var resultEdit: EditText
     private lateinit var historyList: ListView
     private lateinit var historyAdapter: ArrayAdapter<String>
@@ -65,6 +69,7 @@ class MainActivity : Activity() {
 
         statusText = findViewById(R.id.statusText)
         micButton = findViewById(R.id.micButton)
+        engineText = findViewById(R.id.engineText)
         resultEdit = findViewById(R.id.resultEdit)
         historyList = findViewById(R.id.historyList)
 
@@ -86,6 +91,7 @@ class MainActivity : Activity() {
             val entry = historyEntries.getOrNull(position) ?: return@setOnItemClickListener
             resultEdit.setText(entry.text)
             resultEdit.setSelection(resultEdit.text.length)
+            engineText.visibility = View.GONE
             statusText.text = "আগের লেখা খোলা হয়েছে — copy বা share করুন"
         }
         refreshHistory()
@@ -96,14 +102,17 @@ class MainActivity : Activity() {
         if (!recording && !processing && statusText.text.isNullOrBlank()) {
             statusText.text = defaultStatus()
         } else if (!recording && !processing) {
-            if (Prefs.getGeminiKey(this).isEmpty()) {
+            if (!hasAnyKey()) {
                 statusText.text = defaultStatus()
             }
         }
     }
 
+    private fun hasAnyKey(): Boolean =
+        Prefs.getGeminiKey(this).isNotEmpty() || Prefs.getGroqKey(this).isNotEmpty()
+
     private fun defaultStatus(): String =
-        if (Prefs.getGeminiKey(this).isEmpty())
+        if (!hasAnyKey())
             "আগে Settings-এ আপনার ফ্রি Gemini API key বসান, তারপর mic চেপে কথা বলুন"
         else
             "mic চেপে কথা বলুন — AI গুছিয়ে লিখে দেবে"
@@ -191,10 +200,9 @@ class MainActivity : Activity() {
             return
         }
 
-        val key = Prefs.getGeminiKey(this)
-        if (key.isEmpty()) {
+        if (!hasAnyKey()) {
             statusText.text =
-                "আপনার Gemini API key বসানো নেই। উপরের Settings বাটনে চাপ দিয়ে ফ্রি key-টা বসান — তারপর বললেই লেখা হবে।"
+                "আপনার কোনো API key বসানো নেই। উপরের Settings বাটনে চাপ দিয়ে ফ্রি Gemini key-টা বসান — তারপর বললেই লেখা হবে।"
             return
         }
         if (!isOnline()) {
@@ -206,24 +214,75 @@ class MainActivity : Activity() {
         micButton.isEnabled = false
         statusText.text = "⏳ AI আপনার কথা গুছিয়ে লিখছে… একটু অপেক্ষা করুন"
         thread {
-            val result = GeminiClient.transcribe(file, key)
+            val outcome = runDictationChain(file)
             ui.post {
                 processing = false
                 micButton.isEnabled = true
-                when (result) {
-                    is GeminiClient.Result.Success -> {
-                        resultEdit.setText(result.text)
+                when (outcome) {
+                    is DictationOutcome.Done -> {
+                        resultEdit.setText(outcome.text)
                         resultEdit.setSelection(resultEdit.text.length)
-                        HistoryStore.add(this, result.text)
+                        engineText.text = "লেখাটা এসেছে: ${outcome.engine} থেকে"
+                        engineText.visibility = View.VISIBLE
+                        HistoryStore.add(this, outcome.text)
                         refreshHistory()
                         statusText.text = "✅ হয়ে গেছে! লেখাটা নিচে — copy বা share করুন, চাইলে এখানেই ঠিক করে নিন"
                     }
-                    is GeminiClient.Result.Failure -> {
-                        statusText.text = "⚠️ " + result.bengaliMessage
+                    is DictationOutcome.Failed -> {
+                        statusText.text = "⚠️ " + outcome.bengaliMessage
                     }
                 }
             }
         }
+    }
+
+    private sealed class DictationOutcome {
+        data class Done(val text: String, val engine: String) : DictationOutcome()
+        data class Failed(val bengaliMessage: String) : DictationOutcome()
+    }
+
+    /**
+     * The auto-switch chain (blocking — background thread):
+     * Gemini (models rotate internally on quota) -> Groq backup.
+     * A non-quota Gemini failure (bad key, network) stops the chain —
+     * switching providers cannot fix a wrong key.
+     */
+    private fun runDictationChain(file: File): DictationOutcome {
+        val geminiKey = Prefs.getGeminiKey(this)
+        val groqKey = Prefs.getGroqKey(this)
+
+        if (geminiKey.isNotEmpty()) {
+            when (val r = GeminiClient.transcribe(file, geminiKey)) {
+                is GeminiClient.Result.Success ->
+                    return DictationOutcome.Done(r.text, "Gemini")
+                is GeminiClient.Result.Failure ->
+                    return DictationOutcome.Failed(r.bengaliMessage)
+                GeminiClient.Result.QuotaExhausted -> {
+                    // All Gemini models hit today's limit — fall through
+                    // to the Groq backup below.
+                }
+            }
+        }
+
+        if (groqKey.isNotEmpty()) {
+            return when (val r = GroqClient.transcribeAndClean(file, groqKey)) {
+                is GroqClient.Result.Success ->
+                    DictationOutcome.Done(r.text, "Groq backup")
+                is GroqClient.Result.Failure ->
+                    DictationOutcome.Failed(r.bengaliMessage)
+                GroqClient.Result.QuotaExhausted ->
+                    DictationOutcome.Failed(
+                        "আজকের দুটো ফ্রি limit-ই শেষ (Gemini আর Groq)। আগামীকাল আবার চলবে।"
+                    )
+            }
+        }
+
+        return DictationOutcome.Failed(
+            if (geminiKey.isNotEmpty())
+                "আজকের Gemini ফ্রি limit শেষ হয়ে গেছে। Settings-এ ফ্রি Groq backup key বসালে এমন দিনেও কাজ থামবে না — না বসালে আগামীকাল আবার চলবে।"
+            else
+                "কোনো key কাজ করছে না। Settings-এ গিয়ে key ঠিকমতো বসানো আছে কিনা দেখুন।"
+        )
     }
 
     private fun releaseRecorder() {

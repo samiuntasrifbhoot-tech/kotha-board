@@ -11,16 +11,21 @@ import java.net.URL
  * AI dictation client — calls the Google Gemini API directly with the
  * user's OWN free API key (Google AI Studio), stored only on-device.
  * Same wiring pattern as the Quran Vocab app's AI Tutor (v1.5.1):
- * model gemini-2.5-flash-lite, `x-goog-api-key` header, generateContent.
+ * `x-goog-api-key` header, generateContent, inline base64 audio.
  *
- * The recorded audio is sent as inline base64; the prompt instructs the
- * model to return ONLY the cleaned, punctuated text.
+ * v0.2: model rotation. Models are tried in order with the SAME key;
+ * a 429 / quota error moves on to the next model. Any other error
+ * (e.g. a bad key, 401/403) stops immediately — rotating cannot fix it.
+ * If every model is quota-exhausted, [Result.QuotaExhausted] is
+ * returned so the caller can fall back to the Groq backup provider.
  */
 object GeminiClient {
 
-    private const val MODEL = "gemini-2.5-flash-lite"
-    private const val URL_STR =
-        "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
+    private val MODELS = listOf(
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash"
+    )
 
     const val NOT_HEARD_MARKER = "[শোনা যায়নি]"
 
@@ -49,13 +54,31 @@ object GeminiClient {
     sealed class Result {
         data class Success(val text: String) : Result()
         data class Failure(val bengaliMessage: String) : Result()
+
+        /** Every model returned 429/quota — caller should try the backup. */
+        object QuotaExhausted : Result()
     }
 
     /** Blocking call — run from a background thread. */
     fun transcribe(audioFile: File, apiKey: String): Result {
-        return try {
-            val audioB64 = Base64.encodeToString(audioFile.readBytes(), Base64.NO_WRAP)
+        val audioB64 = try {
+            Base64.encodeToString(audioFile.readBytes(), Base64.NO_WRAP)
+        } catch (e: Exception) {
+            return Result.Failure("অডিওটা পড়া যায়নি। আরেকবার রেকর্ড করে চেষ্টা করুন।")
+        }
 
+        for (model in MODELS) {
+            when (val r = transcribeWithModel(audioB64, apiKey, model)) {
+                is Result.Success -> return r
+                is Result.Failure -> return r
+                Result.QuotaExhausted -> continue // try the next model
+            }
+        }
+        return Result.QuotaExhausted
+    }
+
+    private fun transcribeWithModel(audioB64: String, apiKey: String, model: String): Result {
+        return try {
             val audioPart = JSONObject()
                 .put("mime_type", "audio/mp4")
                 .put("data", audioB64)
@@ -66,7 +89,9 @@ object GeminiClient {
                 .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
                 .put("generationConfig", JSONObject().put("temperature", 0.2))
 
-            val conn = (URL(URL_STR).openConnection() as HttpURLConnection).apply {
+            val url =
+                "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20_000
                 readTimeout = 90_000
@@ -83,7 +108,10 @@ object GeminiClient {
                 } catch (e: Exception) {
                     ""
                 }
-                return Result.Failure(messageForHttpError(code, errBody))
+                if (code == 429 || isQuotaError(errBody)) {
+                    return Result.QuotaExhausted
+                }
+                return Result.Failure(messageForHttpError(code))
             }
 
             val responseText = conn.inputStream.bufferedReader().readText()
@@ -99,6 +127,16 @@ object GeminiClient {
             }
         } catch (e: Exception) {
             Result.Failure("ইন্টারনেটে সমস্যা হচ্ছে। সংযোগ ঠিক করে আবার চেষ্টা করুন।")
+        }
+    }
+
+    private fun isQuotaError(body: String): Boolean {
+        if (body.isEmpty()) return false
+        return try {
+            val status = JSONObject(body).optJSONObject("error")?.optString("status") ?: ""
+            status == "RESOURCE_EXHAUSTED"
+        } catch (e: Exception) {
+            body.contains("RESOURCE_EXHAUSTED") || body.contains("quota", ignoreCase = true)
         }
     }
 
@@ -121,11 +159,10 @@ object GeminiClient {
         }
     }
 
-    private fun messageForHttpError(code: Int, body: String): String {
+    private fun messageForHttpError(code: Int): String {
         return when (code) {
             400 -> "অডিওটা পাঠানো যায়নি (ফাইলটা হয়তো খুব বড় বা নষ্ট)। আরেকবার রেকর্ড করে চেষ্টা করুন।"
             401, 403 -> "আপনার Gemini API key-টা কাজ করছে না। Settings-এ গিয়ে key-টা ঠিকমতো বসানো আছে কিনা দেখুন।"
-            429 -> "আজকের ফ্রি limit শেষ হয়ে গেছে। আগামীকাল আবার চলবে।"
             else -> "AI সার্ভারে সমস্যা হয়েছে (error $code)। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
         }
     }
